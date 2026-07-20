@@ -58,14 +58,7 @@ fn assert_jit_runtime_panic(test_name: &str, fixture_env_var: &str, instruction:
 #[serial_test::serial]
 fn test_jit_unsupported_instructions_trap_at_runtime() {
     let fixture_env_var = "RISCV_TRANSPILER_UNSUPPORTED_INSTRUCTION_FIXTURE";
-    let unsupported_instructions = [
-        "mulhsu x0, x1, x2",
-        "div x0, x1, x2",
-        "rem x0, x1, x2",
-        "ecall",
-        "ebreak",
-        "fence",
-    ];
+    let unsupported_instructions = ["ecall", "ebreak", "fence"];
 
     if let Ok(instruction) = std::env::var(fixture_env_var) {
         run_jit_program(&[assemble_single_instruction(&instruction)]);
@@ -75,6 +68,43 @@ fn test_jit_unsupported_instructions_trap_at_runtime() {
                 "jit::tests::test_jit_unsupported_instructions_trap_at_runtime",
                 fixture_env_var,
                 instruction,
+            );
+        }
+    }
+}
+
+#[test]
+#[serial_test::serial]
+fn test_jit_div_edge_cases_do_not_fault() {
+    let fixture_env_var = "RISCV_TRANSPILER_DIV_EDGE_FIXTURE";
+    // Each program ends with `ecall`, which traps with a Rust-side panic.
+    // Reaching that trap proves the division executed without raising a
+    // host #DE fault (SIGFPE would kill the subprocess before it could
+    // print the panic marker that `assert_jit_runtime_panic` expects).
+    let programs = [
+        // division by zero (registers start zeroed)
+        "div x3, x1, x2",
+        "divu x3, x1, x2",
+        "rem x3, x1, x2",
+        "remu x3, x1, x2",
+        // INT_MIN / -1 overflow
+        "lui x1, 0x80000 ; addi x2, x0, -1 ; div x3, x1, x2",
+        "lui x1, 0x80000 ; addi x2, x0, -1 ; rem x3, x1, x2",
+    ];
+
+    if let Ok(program) = std::env::var(fixture_env_var) {
+        let mut encoded: Vec<u32> = program
+            .split(';')
+            .map(|instr| assemble_single_instruction(instr.trim()))
+            .collect();
+        encoded.push(assemble_single_instruction("ecall"));
+        run_jit_program(&encoded);
+    } else {
+        for program in programs {
+            assert_jit_runtime_panic(
+                "jit::tests::test_jit_div_edge_cases_do_not_fault",
+                fixture_env_var,
+                program,
             );
         }
     }

@@ -7,10 +7,11 @@ mod test_vector;
 mod add;
 mod addi;
 // mod beq;
+mod div;
 mod mul;
-// mod mulh;
+mod mulh;
 mod mulhu;
-// mod rem;
+mod rem;
 mod slt;
 mod sltu;
 mod sra;
@@ -34,7 +35,7 @@ fn test_reg_reg_op(op_name: &str, expected: u32, op1: u32, op2: u32) {
         let text_section = vec![encoding, 0x0000006f];
 
         let instructions: Vec<Instruction> =
-            preprocess_bytecode::<FullUnsignedMachineDecoderConfig>(&text_section);
+            preprocess_bytecode::<FullMachineDecoderConfig>(&text_section);
         let tape = SimpleTape::new(&instructions);
         let mut ram = RamWithRomRegion::<5>::from_rom_content(&text_section, 1 << 30);
 
@@ -67,7 +68,7 @@ fn test_reg_imm_op(op_name: &str, expected: u32, op1: u32, imm: u16) {
         let text_section = vec![encoding, 0x0000006f];
 
         let instructions: Vec<Instruction> =
-            preprocess_bytecode::<FullUnsignedMachineDecoderConfig>(&text_section);
+            preprocess_bytecode::<FullMachineDecoderConfig>(&text_section);
         let tape = SimpleTape::new(&instructions);
         let mut ram = RamWithRomRegion::<5>::from_rom_content(&text_section, 1 << 30);
 

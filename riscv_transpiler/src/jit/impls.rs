@@ -1256,9 +1256,22 @@ impl<I: ContextImpl> JittedCode<I> {
                         touch_register_and_increment_timestamp!(ops, parts.rs2());
                         load_into(&mut ops, parts.rs1(), x64::Rq::RAX as u8);
                         load_into(&mut ops, parts.rs2(), SCRATCH_REGISTER);
+                        // RISC-V: x/0 = -1, INT_MIN/-1 = INT_MIN; x86 idiv
+                        // raises #DE on both, so branch around it
                         dynasm!(ops
+                            ; test Rd(SCRATCH_REGISTER), Rd(SCRATCH_REGISTER)
+                            ; jz >div_zero
+                            ; cmp Rd(SCRATCH_REGISTER), -1
+                            ; jne >do_div
+                            ; cmp eax, (0x8000_0000u32 as i32)
+                            ; je >done // INT_MIN / -1 = INT_MIN, already in eax
+                            ; do_div:
                             ; cdq                            // sign-extend eax into edx:eax
                             ; idiv Rd(SCRATCH_REGISTER)
+                            ; jmp >done
+                            ; div_zero:
+                            ; mov eax, -1
+                            ; done:
                         );
                         if out != x64::Rq::RAX as u8 {
                             dynasm!(ops
@@ -1268,14 +1281,20 @@ impl<I: ContextImpl> JittedCode<I> {
                         record_circuit_type(&mut ops, CounterType::MulDiv, 1);
                     }
                     Instruction::Divu(parts) => {
-                        // TODO: handle exception cases
                         touch_register_and_increment_timestamp!(ops, parts.rs1());
                         touch_register_and_increment_timestamp!(ops, parts.rs2());
                         load_into(&mut ops, parts.rs1(), x64::Rq::RAX as u8);
                         load_into(&mut ops, parts.rs2(), SCRATCH_REGISTER);
+                        // RISC-V: x/0 = 2^32-1; x86 div raises #DE
                         dynasm!(ops
+                            ; test Rd(SCRATCH_REGISTER), Rd(SCRATCH_REGISTER)
+                            ; jz >div_zero
                             ; xor rdx, rdx
                             ; div Rd(SCRATCH_REGISTER)
+                            ; jmp >done
+                            ; div_zero:
+                            ; mov eax, -1
+                            ; done:
                         );
                         // quotient is in RAX
                         if out != x64::Rq::RAX as u8 {
@@ -1290,9 +1309,24 @@ impl<I: ContextImpl> JittedCode<I> {
                         touch_register_and_increment_timestamp!(ops, parts.rs2());
                         load_into(&mut ops, parts.rs1(), x64::Rq::RAX as u8);
                         load_into(&mut ops, parts.rs2(), SCRATCH_REGISTER);
+                        // RISC-V: x rem 0 = x, INT_MIN rem -1 = 0; x86 idiv
+                        // raises #DE on both, so branch around it
                         dynasm!(ops
+                            ; test Rd(SCRATCH_REGISTER), Rd(SCRATCH_REGISTER)
+                            ; jz >div_zero
+                            ; cmp Rd(SCRATCH_REGISTER), -1
+                            ; jne >do_div
+                            ; cmp eax, (0x8000_0000u32 as i32)
+                            ; jne >do_div
+                            ; xor edx, edx // INT_MIN rem -1 = 0
+                            ; jmp >done
+                            ; do_div:
                             ; cdq
                             ; idiv Rd(SCRATCH_REGISTER)
+                            ; jmp >done
+                            ; div_zero:
+                            ; mov edx, eax // x rem 0 = x
+                            ; done:
                         );
                         // signed remainder is in RDX
                         if out != x64::Rq::RDX as u8 {
@@ -1303,14 +1337,20 @@ impl<I: ContextImpl> JittedCode<I> {
                         record_circuit_type(&mut ops, CounterType::MulDiv, 1);
                     }
                     Instruction::Remu(parts) => {
-                        // TODO: handle exception cases
                         touch_register_and_increment_timestamp!(ops, parts.rs1());
                         touch_register_and_increment_timestamp!(ops, parts.rs2());
                         load_into(&mut ops, parts.rs1(), x64::Rq::RAX as u8);
                         load_into(&mut ops, parts.rs2(), SCRATCH_REGISTER);
+                        // RISC-V: x rem 0 = x; x86 div raises #DE
                         dynasm!(ops
+                            ; test Rd(SCRATCH_REGISTER), Rd(SCRATCH_REGISTER)
+                            ; jz >div_zero
                             ; xor rdx, rdx
                             ; div Rd(SCRATCH_REGISTER)
+                            ; jmp >done
+                            ; div_zero:
+                            ; mov edx, eax // x rem 0 = x
+                            ; done:
                         );
                         // remainder is in RDX
                         if out != x64::Rq::RDX as u8 {
