@@ -2,10 +2,6 @@
 //!
 //! The following instructions are not tested because the VM does not support them:
 //!  - I-fence
-//!  - M-div
-//!  - M-mulh
-//!  - M-mulhsu
-//!  - M-rem
 
 #![allow(non_snake_case)]
 
@@ -111,6 +107,10 @@ macro_rules! M {
 #[case::M_mul(include_bin!(M!(mul)), include_text!(M!(mul)))]
 #[case::M_mulhu(include_bin!(M!(mulhu)), include_text!(M!(mulhu)))]
 #[case::M_remu(include_bin!(M!(remu)), include_text!(M!(remu)))]
+#[case::M_div(include_bin!(M!(div)), include_text!(M!(div)))]
+#[case::M_mulh(include_bin!(M!(mulh)), include_text!(M!(mulh)))]
+#[case::M_mulhsu(include_bin!(M!(mulhsu)), include_text!(M!(mulhsu)))]
+#[case::M_rem(include_bin!(M!(rem)), include_text!(M!(rem)))]
 fn test_unicorn<const N: usize, const M: usize>(#[case] binary: &[u8; N], #[case] text: &[u8; M]) {
     run_compliance_test("Unicorn", || {
         run_on_unicorn(binary, Some(text.len() as u64))
@@ -160,6 +160,10 @@ fn test_unicorn<const N: usize, const M: usize>(#[case] binary: &[u8; N], #[case
 #[case::M_mul(include_bin!(M!(mul)), include_text!(M!(mul)))] // Passes
 #[case::M_mulhu(include_bin!(M!(mulhu)), include_text!(M!(mulhu)))] // Passes
 #[case::M_remu(include_bin!(M!(remu)), include_text!(M!(remu)))] // Passes
+#[case::M_div(include_bin!(M!(div)), include_text!(M!(div)))]
+#[case::M_mulh(include_bin!(M!(mulh)), include_text!(M!(mulh)))]
+#[case::M_mulhsu(include_bin!(M!(mulhsu)), include_text!(M!(mulhsu)))]
+#[case::M_rem(include_bin!(M!(rem)), include_text!(M!(rem)))]
 fn test_airbender<const N: usize, const M: usize>(
     #[case] binary: &[u8; N],
     #[case] text: &[u8; M],
