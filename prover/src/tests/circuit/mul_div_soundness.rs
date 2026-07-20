@@ -1,10 +1,18 @@
 //! Soundness probes for the mul/div family circuits.
 //!
 //! The compliance tests in `mul_div.rs` show the circuit ACCEPTS honest
-//! witnesses (completeness). These tests probe the opposite direction: a
-//! trace row claiming a WRONG rd for the executed operation must make the
-//! constraint system unsatisfiable. If any tampered case satisfies the
-//! constraints, the circuit is under-constrained for that operation.
+//! witnesses (completeness). These tests probe the opposite direction: after
+//! honest witness generation, the variables carrying the rd write value are
+//! overridden with a wrong value and the algebraic constraints are
+//! re-evaluated — they must be violated. If any tampered assignment still
+//! satisfies every constraint, nothing in the constraint system pins the
+//! committed rd to the executed operation, i.e. the circuit is
+//! under-constrained for that op.
+//!
+//! Scope caveat: only algebraic constraints are re-evaluated (the same set
+//! `is_satisfied` checks). Lookup/range arguments are not, so these probes
+//! specifically target the "rd is bound by constraints" property, with the
+//! rest of the witness left honest.
 
 use super::encoding::encode_r;
 use super::*;
@@ -87,6 +95,13 @@ fn mutations(rd: u32) -> impl Iterator<Item = u32> {
     .filter(move |&bad| bad != rd)
 }
 
+fn limbs(value: u32) -> (Mersenne31Field, Mersenne31Field) {
+    (
+        Mersenne31Field::new(value & 0xFFFF),
+        Mersenne31Field::new(value >> 16),
+    )
+}
+
 fn probe<const SIGNED: bool>(label: &'static str, funct3: u32) {
     // rd/rs1/rs2 register indices are arbitrary but distinct
     let (rd_reg, rs1_reg, rs2_reg) = (3u32, 1u32, 2u32);
@@ -101,40 +116,72 @@ fn probe<const SIGNED: bool>(label: &'static str, funct3: u32) {
     for &rs1 in INPUTS {
         for &rs2 in INPUTS {
             let good = spec(funct3, rs1, rs2);
-
-            // sanity: the honest witness must satisfy and commit `good`
             let case = NonMemTestCase {
                 label,
                 rs1,
                 rs2,
                 rd: good,
             };
-            let circuit_fn = if SIGNED {
-                mul_div_circuit_with_preprocessed_bytecode::<_, _, true>
-            } else {
-                mul_div_circuit_with_preprocessed_bytecode::<_, _, false>
+            let trace_data = make_trace_data_with_pc(&case, 0, 4);
+
+            let oracle = NonMemoryCircuitOracle {
+                inner: &trace_data,
+                decoder_table: &decoder_data,
+                default_pc_value_in_padding: 4,
             };
-            let regs =
-                run_non_mem_circuit_test(&decoder_data, mul_div_table_addition_fn, circuit_fn, &case);
-            assert_eq!(
-                regs[rd_reg as usize], good,
-                "{label}: honest case rs1={rs1:#010X} rs2={rs2:#010X} committed {:#010X}, spec says {good:#010X}",
-                regs[rd_reg as usize]
+            let oracle: NonMemoryCircuitOracle<'static> = unsafe { core::mem::transmute(oracle) };
+            let mut cs =
+                BasicAssembly::<Mersenne31Field>::new_with_oracle_and_preprocessed_decoder(
+                    oracle,
+                    decoder_data.to_vec(),
+                );
+            mul_div_table_addition_fn(&mut cs);
+            if SIGNED {
+                mul_div_circuit_with_preprocessed_bytecode::<_, _, true>(&mut cs);
+            } else {
+                mul_div_circuit_with_preprocessed_bytecode::<_, _, false>(&mut cs);
+            }
+
+            assert!(
+                cs.is_satisfied(),
+                "{label}: honest case rs1={rs1:#010X} rs2={rs2:#010X} rd={good:#010X} did not satisfy"
             );
 
-            // soundness: every tampered rd must be rejected
+            // locate the rd write query and its write-value variables
+            let (write_vars, committed) = {
+                let query = cs
+                    .shuffle_ram_queries
+                    .iter()
+                    .filter(|q| {
+                        !q.is_readonly()
+                            && q.query_type.get_register_id(&cs).map(|id| id as u32)
+                                == Some(rd_reg)
+                    })
+                    .last()
+                    .expect("rd write query must exist");
+                (query.write_value, query.get_write_value(&cs))
+            };
+            assert_eq!(
+                committed, good,
+                "{label}: rs1={rs1:#010X} rs2={rs2:#010X} circuit committed {committed:#010X}, spec says {good:#010X}"
+            );
+
+            // control: overriding with the honest value must keep constraints satisfied
+            let (lo, hi) = limbs(good);
+            assert!(
+                cs.constraints_hold_with_overrides(&[(write_vars[0], lo), (write_vars[1], hi)]),
+                "{label}: control override with honest rd broke constraints — probe harness bug"
+            );
+
+            // soundness: every tampered rd write must violate some constraint
             for bad in mutations(good) {
-                let case = NonMemTestCase {
-                    label,
-                    rs1,
-                    rs2,
-                    rd: bad,
-                };
-                run_non_mem_circuit_test_expect_unsat(
-                    &decoder_data,
-                    mul_div_table_addition_fn,
-                    circuit_fn,
-                    &case,
+                let (lo, hi) = limbs(bad);
+                assert!(
+                    !cs.constraints_hold_with_overrides(&[
+                        (write_vars[0], lo),
+                        (write_vars[1], hi)
+                    ]),
+                    "{label}: rs1={rs1:#010X} rs2={rs2:#010X} tampered rd={bad:#010X} still satisfies all constraints (spec rd={good:#010X})"
                 );
             }
         }

@@ -1088,6 +1088,75 @@ impl<F: PrimeField, W: WitnessPlacer<F>> Circuit<F> for BasicAssembly<F, W> {
 }
 
 impl<F: PrimeField, W: WitnessPlacer<F>> BasicAssembly<F, W> {
+    /// Testing aid for soundness probes: fully resolve the witness, apply the
+    /// given variable overrides, evaluate every algebraic constraint, then
+    /// restore the original assignments. Returns true if all constraints hold
+    /// with the overrides in place. Lookup and shuffle-RAM arguments are NOT
+    /// evaluated here — only use this to probe constraints that bind the
+    /// overridden variables.
+    pub fn constraints_hold_with_overrides(&mut self, overrides: &[(Variable, F)]) -> bool {
+        let witness_placer = self
+            .witness_placer
+            .as_mut()
+            .expect("witness placer must be present");
+        assert!(
+            Self::as_debug_evaluator(witness_placer).is_some(),
+            "witness placer must be the debug evaluator"
+        );
+
+        const MAX_FIXED_POINT_ITERATIONS: usize = 64;
+        let mut prev_assigned = Self::as_debug_evaluator(witness_placer)
+            .unwrap()
+            .num_assigned();
+        for _ in 0..MAX_FIXED_POINT_ITERATIONS {
+            self.witness_graph.replay_resolvers(witness_placer);
+            let now_assigned = Self::as_debug_evaluator(witness_placer)
+                .unwrap()
+                .num_assigned();
+            if now_assigned == prev_assigned {
+                break;
+            }
+            prev_assigned = now_assigned;
+        }
+
+        let resolver = Self::as_debug_evaluator_mut(witness_placer).unwrap();
+        let mut saved = Vec::with_capacity(overrides.len());
+        for &(variable, value) in overrides {
+            let previous = resolver.override_assigned_value(variable, value);
+            saved.push((variable, previous));
+        }
+
+        let resolver = Self::as_debug_evaluator(self.witness_placer.as_ref().unwrap()).unwrap();
+        let mut all_hold = true;
+        for (constraint, _) in self.constraint_storage.iter() {
+            let (quad, linear, constant) = constraint.clone().split_max_quadratic();
+            let mut value = constant;
+            for (coeff, a, b) in quad.into_iter() {
+                let mut t = coeff;
+                t.mul_assign(&resolver.get_assigned_value(a).unwrap_or(F::ZERO));
+                t.mul_assign(&resolver.get_assigned_value(b).unwrap_or(F::ZERO));
+                value.add_assign(&t);
+            }
+            for (coeff, a) in linear.into_iter() {
+                let mut t = coeff;
+                t.mul_assign(&resolver.get_assigned_value(a).unwrap_or(F::ZERO));
+                value.add_assign(&t);
+            }
+            if value != F::ZERO {
+                all_hold = false;
+                break;
+            }
+        }
+
+        let resolver =
+            Self::as_debug_evaluator_mut(self.witness_placer.as_mut().unwrap()).unwrap();
+        for (variable, previous) in saved {
+            let _ = resolver.override_assigned_value(variable, previous);
+        }
+
+        all_hold
+    }
+
     fn as_debug_evaluator(w: &W) -> Option<&CSDebugWitnessEvaluator<F>> {
         let any: &dyn std::any::Any = w;
         any.downcast_ref::<CSDebugWitnessEvaluator<F>>()

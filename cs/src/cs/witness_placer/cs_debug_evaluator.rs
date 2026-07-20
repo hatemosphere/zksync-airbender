@@ -83,6 +83,16 @@ impl<F: PrimeField> CSDebugWitnessEvaluator<F> {
         self.assigned.iter().filter(|x| **x).count()
     }
 
+    /// Testing aid for soundness probes: override a variable's assignment
+    /// directly, returning the previous value so callers can restore it.
+    pub fn override_assigned_value(&mut self, variable: Variable, value: F) -> F {
+        let idx = self.resize_to_include(variable);
+        let previous = self.values[idx];
+        self.values[idx] = value;
+        self.assigned[idx] = true;
+        previous
+    }
+
     pub fn evaluate<R: WitnessResolutionDescription<F, Self> + ?Sized>(&mut self, node: &R) {
         self.evaluate_resolver(node);
     }
