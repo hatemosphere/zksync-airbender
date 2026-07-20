@@ -141,6 +141,42 @@ pub fn prepare_decoder_data_at_pc(
     decoder_data
 }
 
+/// Same construction as `run_non_mem_circuit_test`, but for soundness probes
+/// with tampered trace data: the constraint system must REJECT the witness.
+/// A panic during synthesis/witness generation also counts as rejection.
+pub fn run_non_mem_circuit_test_expect_unsat(
+    decoder_data: &[ExecutorFamilyDecoderData],
+    table_fn: fn(&mut BasicAssembly<Mersenne31Field>),
+    circuit_fn: fn(&mut BasicAssembly<Mersenne31Field>),
+    case: &NonMemTestCase,
+) {
+    let trace_data = make_trace_data(case);
+
+    let oracle = NonMemoryCircuitOracle {
+        inner: &trace_data,
+        decoder_table: decoder_data,
+        default_pc_value_in_padding: 4,
+    };
+
+    let oracle: NonMemoryCircuitOracle<'static> = unsafe { core::mem::transmute(oracle) };
+
+    let satisfied = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut cs = BasicAssembly::<Mersenne31Field>::new_with_oracle_and_preprocessed_decoder(
+            oracle,
+            decoder_data.to_vec(),
+        );
+        table_fn(&mut cs);
+        circuit_fn(&mut cs);
+        cs.is_satisfied()
+    }));
+
+    assert!(
+        !matches!(satisfied, Ok(true)),
+        "Constraints unexpectedly SATISFIED for tampered case: {}",
+        case.label
+    );
+}
+
 /// Variant for circuits where padding rows need pc=0 (e.g. jump/branch/SLT).
 pub fn run_non_mem_circuit_test_with_pc_padding(
     decoder_data: &[ExecutorFamilyDecoderData],
@@ -197,5 +233,7 @@ mod load_store;
 mod load_store_subword;
 #[cfg(test)]
 mod mul_div;
+#[cfg(test)]
+mod mul_div_soundness;
 #[cfg(test)]
 mod shift_binop;
